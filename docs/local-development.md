@@ -37,34 +37,25 @@ Install [Rust](https://www.rust-lang.org/tools/install) and
 [Foundry](https://getfoundry.sh/introduction/installation/) if needed. Docker or
 Podman is required for container builds, but not native emulation.
 
-Use the [`v0.3.1-preview` branch of automata-network/atakit](https://github.com/automata-network/atakit/tree/v0.3.1-preview).
-Use a short workspace path to avoid Unix socket length limits:
+Install [atakit CLI v0.8.3](https://github.com/automata-network/atakit/releases/tag/v0.8.3)
+from the release assets and verify its checksum. To build the same CLI from source,
+use `cargo install --locked --git https://github.com/automata-network/atakit.git --tag v0.8.3 atakit-cli`
+with a current stable Rust toolchain.
+
+All three workloads use **manifest format 18** and the release image
+**automata-linux:v0.4.2**. The measured platform allowlist contains only
+`gcp-tdx`. Rebuild older archives before publishing. The existing
+vendored Portal client supports the Unix socket calls used here.
+
+Use a short workspace path to stay within Unix socket length limits.
 
 ```bash
+atakit --version  # atakit 0.8.3
 mkdir -p "$HOME/dev"
 cd "$HOME/dev"
-git clone --branch v0.3.1-preview --single-branch https://github.com/automata-network/atakit.git atakit
 git clone https://github.com/PufferFinance/validator-guardian.git
-```
-
-Keep atakit on `v0.3.1-preview` when following this guide. This guide requires atakit's
-Emulator commands, including `workload-compose --platform`, and the application's
-vendored Portal client. These changes must be present in your selected checkout;
-ask the maintainers for a compatible revision if the installed CLI lacks them.
-
-The workload configurations here use **manifest format 8** and
-**automata-linux:v0.3.1-debug**. Use an atakit builder that produces format 8:
-changing `format` in the TOML does not downgrade the builder's output. Check the
-built artifact with `atakit workload info` before cloud deployment.
-
-Build/install from the selected atakit checkout:
-
-```bash
-cd "$HOME/dev/atakit"
-cargo install --locked --path crates/atakit-cli --force
-atakit --version
-cd "$HOME/dev/validator-guardian"
-cargo check --locked --lib --bin guardian --bin validator
+cd validator-guardian
+cargo check --locked --lib --bin guardian --bin validator --bin secure-signer
 ```
 
 Use the installed `atakit` consistently for both direct commands and `just`.
@@ -186,7 +177,7 @@ chain = "hoodi"
 registration = "required"
 owner_key = "session_owner"
 gas_wallet = "gas"
-image = "automata-linux:v0.3.1-debug"
+image = "automata-linux:v0.4.2"
 
 [cloud.targets.gcp-c3-standard-4]
 provider = "gcp"
@@ -214,9 +205,9 @@ atakit keys ls
 atakit keys show publisher
 atakit keys show session_owner
 atakit keys show gas
-atakit emulator status
-atakit image pull automata-linux:v0.3.1-debug gcp
-atakit image inspect automata-linux:v0.3.1-debug --json
+just emulator-status
+atakit image pull automata-linux:v0.4.2 gcp
+atakit image inspect automata-linux:v0.4.2 --json
 ```
 
 `keys show` reports the public key and **fingerprint**, never the private key.
@@ -381,15 +372,15 @@ the publisher.
 `container/<service>/atakit-workload.toml` files. Resource paths use the repository
 root; there is no separate local workload definition.
 
+The root configuration sets `registration = "required"`. The CLI otherwise
+defaults to local sessions, which cannot pass on-chain custody verification.
+Use `just` for subsequent commands or pass `--runtime-dir .atakit-emulator` to
+the CLI so it connects to the same instance.
+
 Expect environment `state: ready`, and a nonempty `workload_id`, `session_id`, and
 `portal_socket` for each workload. Emulator registers workloads/sessions only on
 B; this is not public workload publication. TPM encryption declarations are kept
 in the TOMLs but local disks are plain directories.
-
-The emulator currently requires a local TOML with a nonempty `workload.image.build`.
-The three configurations in this repository meet that requirement. A registry-only
-main image or an `.atawl` downloaded by `atakit workload pull` cannot yet be used
-directly as emulator input. Registry images for dependency services are allowed.
 
 ### Workload identity and business allowlists
 
@@ -438,7 +429,7 @@ cast send "$DEMO_ADDRESS" 'setAllowedWorkload(bytes32,bool)' \
   --rpc-url "$DEV_RPC" --unlocked --from "$DEV_SENDER"
 
 # Copy A's new allowlist state into B, then verify it there.
-atakit emulator refresh
+atakit emulator refresh --runtime-dir .atakit-emulator
 export EMULATOR_RPC=$(just emulator-status | jq -er '.rpc_url')
 cast call "$DEMO_ADDRESS" 'isWorkloadAllowed(bytes32)(bool)' \
   "$GUARDIAN_WORKLOAD_ID" --rpc-url "$EMULATOR_RPC"
@@ -458,7 +449,7 @@ this step. Remove obsolete entries with `setAllowedWorkload(oldId, false)`.
 After deploying a contract or updating its configuration on Anvil A:
 
 ```bash
-atakit emulator refresh
+atakit emulator refresh --runtime-dir .atakit-emulator
 just emulator-status
 ```
 
@@ -472,7 +463,7 @@ then `up`. A conflicting already-published workload identity needs a new version
 ### Run Guardian and Validator together
 
 Keep Anvil A running and start the emulator once with `just emulator-up` as in
-section 5. The root `atakit-emulator.toml` already includes both workloads, so
+section 5. The root `atakit-emulator.toml` already includes all three workloads, so
 they share Anvil B while each receives its own Portal socket, session, and data
 directory. `emulator up` does not start either application.
 
@@ -517,10 +508,10 @@ Expected: HTTP 200. After Rust edits, stop the app with Ctrl-C and rerun it; the
 emulator can stay up. `exec` supplies `EMULATOR_ROOTFS` and `EMULATOR_RPC_URL`,
 which select the local data paths, Portal socket, and verification chain.
 VS Code/other debuggers can use the
-values from `atakit emulator env --workload guardian --format dotenv` with the
+values from `atakit emulator env --runtime-dir .atakit-emulator --workload guardian --format dotenv` with the
 repository root as their working directory.
 
-For the business API flow, use [the testing guide](testing.md#emulator-sessions-2026-09-23):
+For the business API flow, use [the testing guide](testing.md#prepare-request-data):
 1. Request Guardian ETH keygen on port 9001 and use the returned public key when
    creating the Validator's encrypted key shares.
 2. Request Validator BLS keygen on port 9002 with `doRemoteAttestation: true`.
@@ -600,7 +591,7 @@ To build and run Linux amd64 containers locally, put `--platform` before `up`:
 ```bash
 just compose guardian --platform linux/amd64 up --build
 # Equivalent direct command:
-atakit emulator workload-compose --workload guardian --platform linux/amd64 up --build
+atakit emulator workload-compose --runtime-dir .atakit-emulator --workload guardian --platform linux/amd64 up --build
 ```
 
 `--platform` selects the architecture for the workload and its dependency/bridge
@@ -615,7 +606,7 @@ Repeat `--platform` on each `up`, since it regenerates the file. Commands such a
 Native socket transport is the default; if host socket mounting fails, try:
 
 ```bash
-atakit emulator workload-compose --workload guardian --portal-transport bridge up --build
+atakit emulator workload-compose --runtime-dir .atakit-emulator --workload guardian --portal-transport bridge up --build
 ```
 
 Compose injects `EMULATOR_RPC_URL` for Anvil B; Guardian prefers it over the
@@ -636,20 +627,25 @@ in global configuration; never replace it with B's URL for this step.
 ```bash
 mkdir -p build/workloads
 atakit workload build -f container/guardian/atakit-workload.toml -o build/workloads
-atakit workload info build/workloads/guardian-v0.2.1.atawl
-atakit workload publish build/workloads/guardian-v0.2.1.atawl \
-  --chain hoodi --relay-key gas
+atakit workload info build/workloads/guardian-v0.2.2.atawl
 ```
 
-Both commands use `[publish].owner_key` (`publisher` in this guide), so
+Build and publish use `[publish].owner_key` (`publisher` in this guide), so
 `--signing-key` for build and `--owner-key` for publish can be omitted. If you
 override them, both must select the same publisher key.
 
-Check the artifact's actual format, publisher, base-image reference, and measurement
-before confirming publication. Replace `v0.2.1` in commands when you bump the TOML
+Confirm the archive uses format 18, the expected publisher, release image and
+measurements. In `atakit workload info`, check that
+`atakit.attestation.v1.tee.platform-profiles.allowed` contains only `gcp-tdx`
+before confirming publication. Replace `v0.2.2` in commands when you bump the TOML
 version. Changes to measured configuration for an existing publisher/name/version
-cannot overwrite an incompatible registered spec: choose an unused version,
+cannot overwrite an incompatible registered spec. Choose an unused version,
 rebuild, then publish. Save the workload ID and transaction hash printed by publish.
+
+```bash
+atakit workload publish build/workloads/guardian-v0.2.2.atawl \
+  --chain hoodi --relay-key gas
+```
 
 If publishing is gated, supply the administrator with the chain, WorkloadRegistry
 address and `atakit keys show publisher` fingerprint/public key. Never send a private
@@ -657,8 +653,9 @@ key. Registry pause/whitelist restrictions are enforced on public Hoodi even whe
 the local Emulator can proceed. Transaction confirmation is the publication check;
 `emulator status` describes only the local fork.
 
-Repeat build/info/publish for Validator, selecting its TOML
-and matching artifact names. `publish` registers metadata; it does not create a VM
+Repeat these steps for Validator and Secure-signer as needed, selecting their
+TOMLs and matching artifact names. Update the [workload allowlists](#workload-identity-and-business-allowlists)
+with the new IDs and verify the new measurements. `publish` registers metadata; it does not create a VM
 or distribute the application image to a running VM.
 
 ## 8. Deploy the contract to public Hoodi with a cast wallet (optional)
@@ -720,17 +717,18 @@ and quota for the configured C3 TDX machine in its zone:
 ```bash
 gcloud auth login
 gcloud config set project YOUR_GCP_PROJECT_ID
-atakit cloud deploy build/workloads/guardian-v0.2.1.atawl \
+atakit cloud deploy build/workloads/guardian-v0.2.2.atawl \
   --target gcp-c3-standard-4 --chain hoodi --owner-key session_owner \
-  --image automata-linux:v0.3.1-debug --name guardian-hoodi \
+  --image automata-linux:v0.4.2 --name guardian-hoodi \
   --disk-setup guardian-data=create
 atakit cloud status guardian-hoodi --target gcp-c3-standard-4 --live
 ```
 
-Review the deployment plan before confirming. `create` authorizes formatting only
-an empty data disk; it is needed even for a newly created disk. Do not replace it
-with `overwrite` to fix a disk holding keys or slashing history. Cloud disks retain
-the production TPM encryption policy that local Emulator ignores.
+If migrating an existing VM, plan how to recover keys and slashing history first.
+The new image and workload change the measurements used to unlock TPM-bound disks.
+Use `create` only for a new, empty disk. It rejects recognized disk metadata
+but can erase raw data. Never use `overwrite` to recover keys or slashing history.
+Cloud disks enforce the TPM encryption policy that the local emulator ignores.
 
 Expected: initialization succeeds, Portal reaches Running, and chain registration
 succeeds. `cloud status --live` is an operational status check, not cryptographic
@@ -783,13 +781,15 @@ atakit cloud destroy gcp-c3-standard-4/guardian-hoodi
 | No workloads selected | Run from the repository root and check `atakit-emulator.toml`. |
 | Missing Dockerfile / measured data | Run `up` from the repository root; resource paths use that directory. |
 | `checkpoint ... changed` | Stop apps, down/up for changed inputs; use a new version for registered metadata conflicts. |
-| `format 9 ... supported (8)` | Rebuild with the matching format-8 toolchain, or upgrade the actual VM base image. |
+| Portal requires format 18 | Use atakit v0.8.3, rebuild with `format = 18` and deploy on v0.4.2. |
+| Storage validation rejects `read-only` | Use `access = ["read", "write"]` for the data mount. |
+| Status shows stopped after a successful start | Run `just emulator-status` from the same checkout. |
 | Signature/session invalid | Check A vs B vs public RPC, session freshness, message bytes, and registry address. |
 | Socket path exceeds OS limit | Use a shorter checkout or runtime path. |
 | Docker archive exporter unsupported | Allow atakit to select/create a compatible builder; it must support linux/amd64. |
 | Disk preparation requires authorization | Inspect the disk; use `NAME=create` only for an empty disk. |
 
-For recorded test results and coverage, see [the testing guide](testing.md#emulator-sessions-2026-09-23).
+For the release checks, see [the testing guide](testing.md#automated-checks).
 Public deployment requires your credentials, permissions, and available cloud
 resources; local verification does not exercise those steps.
 
@@ -829,7 +829,7 @@ cast send "$GUARDIAN_MODULE" 'setAllowedWorkload(bytes32,bool)' \
 cast rpc --rpc-url "$DEV_RPC" anvil_stopImpersonatingAccount "$MODULE_ADMIN"
 
 # B must refork A to see the updated allowlist.
-atakit emulator refresh
+atakit emulator refresh --runtime-dir .atakit-emulator
 export EMULATOR_RPC=$(just emulator-status | jq -er '.rpc_url')
 cast call "$GUARDIAN_MODULE" 'isWorkloadAllowed(bytes32)(bool)' \
   "$GUARDIAN_WORKLOAD_ID" --rpc-url "$EMULATOR_RPC"

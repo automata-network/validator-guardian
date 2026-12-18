@@ -3,20 +3,31 @@
 New here? Follow [the end-to-end setup guide](../docs/local-development.md) first.
 This page is the workload configuration reference.
 
-Use the current atakit `master` with manifest format 8 and `automata-linux:v0.3.1-debug`.
-The `dev/automata-linux-v0.3.2-debug` builder emits format 9, which this base image's
-Portal does not accept. A TOML's `format` field does not downgrade builder output.
-Always rebuild and inspect archives after changing toolchains.
+Use [atakit CLI v0.8.3](https://github.com/automata-network/atakit/releases/tag/v0.8.3)
+and the [`automata-linux:v0.4.2` release image](https://github.com/automata-network/automata-linux/releases/tag/v0.4.2).
+Portal requires workload format 18 at startup and after reboot. Each manifest
+explicitly restricts session registration to the `gcp-tdx` platform profile.
 
 | Workload | Production config | Host/container port | Encrypted disk |
 | --- | --- | --- | --- |
 | guardian | `guardian/atakit-workload.toml` | 9001 / 9001 | guardian-data, 10 GB |
 | validator | `validator/atakit-workload.toml` | 9002 / 9001 | validator-data, 10 GB |
+| secure-signer | `secure-signer/atakit-workload.toml` | 9003 / 9001 | secure-signer-data, 10 GB |
 
-Production definitions use version `v0.2.1`; older archives are not updated in place.
-Each workload has a separate session and persistent `/data` disk. TPM encryption
-binds the disk to platform, base-image, and workload measurements. Existing encrypted
-disks need an explicit recovery/resealing plan when those measurements change.
+## Upgrading from the debug image
+
+1. Plan recovery of validator keys and slashing history before cutover. TPM unlock
+   binds each disk to platform, base image and workload. A replacement VM with new
+   measurements may be unable to unlock the previous disk.
+2. Rebuild the workloads you use and publish them under an unused version.
+   The supplied TOMLs use `v0.2.2` and grant explicit read and write access to
+   `/data`. Keep the existing Portal client and Unix socket.
+3. Update the expected measurements and workload IDs. Use the new Guardian ID
+   for GuardianModule and the new Validator ID for custody checks. Verify the
+   new sessions before retiring any previous allowance.
+4. For Guardian key rotation, check that GuardianModule verifies the Portal digest
+   `keccak256("ATAKIT_SESSION_SIGN_V1" || abi.encode(...))`. Hashing the bare
+   payload will reject a valid Portal signature.
 
 ## Build
 
@@ -28,6 +39,7 @@ Run from the repository root:
 ```bash
 atakit workload build -d . --file container/guardian/atakit-workload.toml -o build/workloads
 atakit workload build -d . --file container/validator/atakit-workload.toml -o build/workloads
+atakit workload build -d . --file container/secure-signer/atakit-workload.toml -o build/workloads
 ```
 
 `-d .` anchors production image/package paths at the repository root. `--file`
@@ -48,20 +60,20 @@ Use `[build].container_engine = "docker"` or `--engine docker` to select Docker.
 Building does not publish or deploy. Inspect the actual archive first:
 
 ```bash
-atakit workload info build/workloads/guardian-v0.2.1.atawl
-atakit workload publish build/workloads/guardian-v0.2.1.atawl --chain hoodi
-atakit cloud deploy build/workloads/guardian-v0.2.1.atawl \
+atakit workload info build/workloads/guardian-v0.2.2.atawl
+atakit workload publish build/workloads/guardian-v0.2.2.atawl --chain hoodi
+atakit cloud deploy build/workloads/guardian-v0.2.2.atawl \
   --target gcp-c3-standard-4 --chain hoodi \
-  --image automata-linux:v0.3.1-debug \
+  --image automata-linux:v0.4.2 \
   --name guardian-deploy-test --disk-setup guardian-data=create
 ```
 
-Verify format 8, publisher, base-image whitelist, measured environment, and disk
-policy. The named target and signing keys must exist in your operator config.
-For Validator, substitute its archive, instance name, and disk
-name. `create` only authorizes preparing an empty disk; even a newly created cloud
-disk needs this authorization. Never use `overwrite` to bypass a recovery failure
-on a disk holding validator keys or slashing history.
+Verify format 18, publisher, base-image whitelist, `gcp-tdx` as the sole allowed
+profile, measured environment, and disk policy. The named target and signing
+keys must exist in your operator config.
+For Validator or Secure-signer, substitute its archive, instance name, and disk
+name. Use `create` only for a new, empty disk. It rejects recognized disk metadata
+but can erase raw data. Never use `overwrite` to recover keys or slashing history.
 
 Changing measured configuration requires rebuilding and publishing an unused
 workload version. Real deployment uses the Hoodi RPC and production registry;
@@ -74,11 +86,11 @@ The root [atakit-emulator.toml](../atakit-emulator.toml) selects the same
 There are no separate local workload definitions. Emulator uses local directories
 for disks and ignores TPM encryption/unlock requirements without changing the TOML.
 
-Use the current atakit binary, Foundry Anvil, Bash, jq, just, and configured Hoodi
-chain plus publisher/owner keys:
+Use the CLI above, Foundry Anvil with Osaka support, Bash, jq, just, and the
+configured Hoodi chain and publisher/owner keys.
 
 ```bash
-export ATAKIT_BIN=/Volumes/ata/cvm/atakit/target/release/atakit
+atakit --version
 just dev-anvil
 ```
 
@@ -90,11 +102,12 @@ just emulator-status
 just run guardian
 ```
 
-The emulator creates Anvil B on 8546 and registers the configured workloads locally.
-It does not start the applications. Reusing the production identity still requires
-compatible registered metadata; a conflicting published version is not bypassed.
-The main workload must have `image.build`; pulled `.atawl` packages and registry-only
-main images are not yet supported. Dependency images may still come from a registry.
+The project sets `registration = "required"` so that custody checks use the
+sessions registered on Anvil B at port 8546. Run the `just` commands from the
+repository root. For direct atakit commands after startup, pass
+`--runtime-dir .atakit-emulator` to use the same sessions.
+Start the application processes separately. Reusing the production identity
+still requires compatible registered metadata.
 Business workload allowlists remain enforced. Use the IDs from emulator status,
 and see [workload identity and business allowlists](../docs/local-development.md#workload-identity-and-business-allowlists)
 before reusing production IDs or changing the publisher/version.

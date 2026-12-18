@@ -9,11 +9,22 @@ This flow uses one Guardian and threshold 1. It does not cover multi-Guardian ag
 
 ```bash
 cargo test --locked -p atakit-portal-client
-cargo test --locked --test portal_client --test session_registry_abi
+cargo test --locked --test workload_release --test portal_client --test session_registry_abi
 ```
 
-These tests cover the Portal protocol, signature/identity validation, and registry
-ABI. They do not validate hardware attestation.
+The tests cover the workload manifests, Portal protocol, signatures and
+registry ABI. To check the live Portal connection, [start the emulator](local-development.md#5-start-emulator-anvil-b)
+and verify that the default and explicit runtime paths select the same session.
+
+```bash
+sessions=$(just emulator-status --json)
+guardian=$(jq -er '.workloads.guardian.session_id' <<< "$sessions")
+just emulator-status --runtime-dir .atakit-emulator --json | \
+  jq -e --arg id "$guardian" '.state == "ready" and .workloads.guardian.session_id == $id'
+EMULATOR_SOCKET=$(jq -er '.workloads.guardian.portal_socket' <<< "$sessions") \
+EMULATOR_OWNER_FINGERPRINT=$(jq -er '.workloads.guardian.owner_fingerprint' <<< "$sessions") \
+  cargo test --locked -p atakit-portal-client --test emulator_live -- --ignored
+```
 
 ## Prepare request data
 

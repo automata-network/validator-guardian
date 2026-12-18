@@ -1,13 +1,14 @@
 # atakit migration decisions
 
-## Current configuration (2026-09-23)
+## Current configuration
 
-The current production TOMLs target format 8 and `automata-linux:v0.3.1-debug`,
-with new workload version `v0.2.1`. Emulator now references these same production
-TOMLs. TPM policies remain in the files and are ignored for local directory storage.
-The earlier separate `*-local` definitions have been removed. See [container/README.md](../container/README.md) for current commands.
-Previously built format-7 archives must be rebuilt, not reused. No cloud deploy
-or public-chain publication is part of this update.
+The three workloads use atakit v0.8.3, manifest format 18 and the
+`automata-linux:v0.4.2` release image. They allow only GCP TDX.
+The emulator uses the production TOMLs and registers sessions on a local fork.
+It uses local directories in place of TPM-bound disks.
+
+See the [upgrade steps](../container/README.md#upgrading-from-the-debug-image)
+before publishing new workload IDs or moving existing disks.
 
 The entries below are historical validation records for the earlier migration,
 not statements about the current artifacts or a successful production deployment.

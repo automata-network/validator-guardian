@@ -19,11 +19,10 @@ async fn current_client_recovers_owner_and_validates_evidence_binding() {
         bundle.claims().unwrap().binding.mode,
         atakit_portal_client::wire::BindingMode::Chain
     );
-    #[derive(serde::Deserialize)]
-    struct EmulatorEvidence {
-        emulated: bool,
+    let evidence = &bundle.evidence_bundle;
+    match evidence["format"].as_u64() {
+        Some(2) => assert_eq!(evidence["emulated"], true),
+        Some(3) => assert_eq!(evidence["platform"]["attestation_mode"], "emulation"),
+        format => panic!("unexpected emulator evidence format {format:?}"),
     }
-    let evidence: EmulatorEvidence =
-        serde_json::from_value(bundle.evidence_bundle.clone()).unwrap();
-    assert!(evidence.emulated);
 }

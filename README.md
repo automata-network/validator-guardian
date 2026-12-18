@@ -66,9 +66,9 @@ Both reef and coral also depend on `puffersecuresigner` as a Rust library crate 
 Start with [From a fresh checkout to local development and Hoodi deployment](docs/local-development.md)
 for installation, keys, Anvil, contract deployment, local debugging, and cloud deployment.
 
-Use the current atakit master CLI (manifest format 8) with `workload build --file`
-and Emulator support; see [container/README.md](container/README.md) for binary
-selection and the matching Base Image.
+Use [atakit CLI v0.8.3](https://github.com/automata-network/atakit/releases/tag/v0.8.3)
+with the [Automata Linux v0.4.2 release image](https://github.com/automata-network/automata-linux/releases/tag/v0.4.2).
+All three workloads use manifest format 18 and the existing vendored Portal client.
 
 ### Local development
 
@@ -79,7 +79,7 @@ fingerprint, and signature. Callers do not add the portal signing domain themsel
 Run the focused wire-protocol and registry ABI tests without TDX hardware:
 
 ```bash
-cargo test --locked --test portal_client --test session_registry_abi
+cargo test --locked --test workload_release --test portal_client --test session_registry_abi
 ```
 
 For native or Compose development with emulated Portal sessions, use
@@ -100,18 +100,17 @@ Portal provides session signatures and owner evidence for the attestation flow.
 ## Deployment
 
 Workloads target GCP TDX VMs (`c3-standard-4`) on Hoodi using
-`automata-linux:v0.3.1-debug`. The Guardian and Validator definitions under `container/` replace
-the old `atakit.json` and use separate encrypted 10 GB data disks.
-
-See [Workload build and deployment](container/README.md) for the format-8 toolchain
-requirement, configuration, and verification boundaries.
+`automata-linux:v0.4.2`. Each service has its own encrypted 10 GB data disk.
+When migrating from the debug image, follow the [upgrade steps](container/README.md#upgrading-from-the-debug-image)
+before switching disks or changing workload allowlists.
 
 ### Build and deploy
 
 ```bash
-# Run from the repository root with the local atakit CLI supporting --file.
+# Run from the repository root.
 atakit workload build -d . --file container/guardian/atakit-workload.toml -o build/workloads
 atakit workload build -d . --file container/validator/atakit-workload.toml -o build/workloads
+atakit workload build -d . --file container/secure-signer/atakit-workload.toml -o build/workloads
 ```
 
 ### Configuration
@@ -128,6 +127,7 @@ for each workload; see [container/README.md](container/README.md) for usage.
 | ------- | -------------- | --------- | ------- |
 | guardian | 9001 | 9001 | `GUARDIAN_PORT` |
 | validator | 9001 | 9002 | `VALIDATOR_PORT` |
+| secure-signer | 9001 | 9003 | `SECURE_SIGNER_PORT` |
 
 All binaries read port from: env var > CLI arg > default.
 

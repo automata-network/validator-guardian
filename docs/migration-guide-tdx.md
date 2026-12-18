@@ -166,19 +166,17 @@ Previously, clients called `KeyGenResponse::validate_eth_ra(expected_mrenclave)`
 
 ### New: On-chain SessionRegistry verification
 
-Attestation verification is now done on-chain. The `session_id` in the keygen response refers to a session that was registered by a genuine TDX CVM Agent at boot.
+When `verifySession` is enabled, Guardian reconstructs the Validator keygen
+payload and computes the Portal signing digest. It calls
+`SessionRegistry.verifySessionSignature(sessionId, sessionKey, digest, signature)`
+and checks the session's workload ID when the caller supplies an expected Validator ID.
 
-**Verification steps:**
+Use the publisher, workload name and version to identify a registered workload.
+Take the expected Validator ID from a trusted publication record. Do not accept
+an ID supplied by the party presenting the session as proof of authorization.
 
-1. Retrieve `session_id`, `signature`, and the message (the public key bytes hex-encoded with `0x` prefix) from the keygen response
-2. Call `SessionRegistry.verifySessionSignature(session_id, message, signature)` on the smart contract
-3. The contract confirms:
-   - The `session_id` was registered by a genuine CVM Agent backed by a valid TDX quote
-   - The `signature` over `message` was produced by the session key for that `session_id`
-
-**What `workload_id` replaces:** MRENCLAVE identified which specific enclave binary was running. The `workload_id` in `ValidateCustodyRequest` is the atakit workload hash — it identifies which Docker image + measured config was deployed. Obtain it via `atakit workload info <archive.atawl>` after building and before deploying.
-
-> **Note:** The guardian's `verify_session_evidence()` currently performs structural validation only (checks that `session_id`, `attestation_signature`, and `session_public_key` are non-empty). Full on-chain verification via `SessionRegistry.verifySessionSignature()` is deferred to the caller. This is consistent with how the guardian previously left on-chain verification to callers.
+The [local tests](testing.md) exercise these checks against a fork with emulated
+hardware. Use a real GCP TDX session for production verification.
 
 ---
 
@@ -205,7 +203,7 @@ occlum run /bin/secure-signer 9001
 
 ```bash
 # With Emulator running; see container/README.md for setup and limitations
-atakit emulator workload-compose --workload secure-signer up
+just compose secure-signer up
 
 # Or directly
 ./secure-signer               # uses SECURE_SIGNER_PORT env var or defaults to 9001
@@ -258,39 +256,28 @@ In Docker, `/data` is mounted as a named volume (configured as an encrypted disk
 
 ## Deploying with atakit
 
-The three service configs are under `container/`. See [workload instructions](../container/README.md) for the required local atakit CLI and deferred deployment setup.
+The three service configs are under `container/`. See [workload instructions](../container/README.md) for atakit v0.8.3 and the format-18 release manifests targeting `automata-linux:v0.4.2`.
 
 ### Build a workload
 
 ```bash
-# Run from the repository root; requires the local atakit --file extension.
+# Run from the repository root.
 atakit workload build -d . --file container/secure-signer/atakit-workload.toml -o build/workloads
 atakit workload build -d . --file container/validator/atakit-workload.toml -o build/workloads
 atakit workload build -d . --file container/guardian/atakit-workload.toml -o build/workloads
 ```
 
-This produces a measured artifact. The hash of this artifact is your `workload_id`.
+Inspect the resulting `.atawl` files with `atakit workload info`. The workload ID
+depends on publisher, name and version. The registered policy binds the expected
+measurements. Publish a fresh version after changing measured code or configuration.
 
 ### Deploy to GCP
 
-```bash
-atakit deploy secure-signer-tdx
-atakit deploy validator-tdx
-atakit deploy guardian-tdx
-```
-
-Each deployment runs on a separate `c3-standard-4` GCP instance (Intel TDX-capable) with a 10 GB encrypted data disk.
-
-### Measured vs unmeasured configuration
-
-atakit divides config into two categories:
-
-| File | Purpose | Included in workload hash? |
-|---|---|---|
-| `container/config/secure-signer.env` | `RUST_LOG`, `SECURE_SIGNER_PORT` | Yes — changes invalidate the workload identity |
-| `container/config/validator.env` | `RUST_LOG`, `VALIDATOR_PORT` | Yes |
-| `container/config/guardian.env` | `RUST_LOG`, `GUARDIAN_PORT` | Yes |
-| `container/additional-data/env` | `CVM_AGENT_URL` | No — operators can change this without affecting attestation |
+Follow the [Hoodi publication](local-development.md#7-publish-the-workload-on-public-hoodi)
+and [GCP deployment](local-development.md#9-deploy-the-workload-to-a-gcp-confidential-vm)
+steps. Each service uses a separate `c3-standard-4` TDX instance and an encrypted
+10 GB data disk. Each TOML sets the measured environment and grants Portal socket
+access. Plan key and slashing history recovery before moving existing disks.
 
 ---
 
